@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PrintERP Bridge — Printers</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 24px; }
+h1 { font-size: 1.5rem; margin: 0 0 8px; }
+.subtitle { color: #666; margin: 0 0 32px; }
+.printer-card { border: 1px solid #ddd; border-radius: 6px; padding: 16px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+.printer-name { font-weight: 600; }
+.printer-host { color: #666; font-size: 0.9rem; margin-top: 4px; }
+.btn { padding: 8px 16px; cursor: pointer; border: 0; border-radius: 4px; font-size: 0.9rem; }
+.btn-primary { background: #0066cc; color: #fff; }
+.btn-primary:hover { background: #0052a3; }
+.btn-danger { background: #fff; color: #c00; border: 1px solid #fcc; }
+.btn-danger:hover { background: #fee; }
+form { background: #f7f7f7; padding: 16px; border-radius: 6px; margin-top: 24px; }
+form label { display: block; margin-bottom: 12px; font-size: 0.9rem; }
+form input { display: block; width: 100%; padding: 8px; box-sizing: border-box; margin-top: 4px; border: 1px solid #ccc; border-radius: 4px; }
+form select { display: block; width: 100%; padding: 8px; box-sizing: border-box; margin-top: 4px; }
+.msg { margin-top: 12px; padding: 8px 12px; border-radius: 4px; font-size: 0.9rem; }
+.msg.error { background: #fee; color: #c00; }
+.msg.success { background: #efe; color: #060; }
+</style>
+</head>
+<body>
+<h1>PrintERP Bridge — Printers</h1>
+<p class="subtitle">Connected printers managed by this Bridge. Status: paired.</p>
+
+<div id="printer-list">Loading&hellip;</div>
+
+<h2>Scan your network</h2>
+<p style="color:#666; font-size:0.9rem; margin:0 0 12px;">
+  Searches your local network for printers announcing via mDNS (Klipper/Moonraker).
+  Takes about 3 seconds.
+</p>
+<button id="scan-btn" type="button" class="btn btn-primary">Scan for printers</button>
+<div id="discovered-list" style="margin-top:16px;"></div>
+
+<h2>Add a printer manually</h2>
+<form id="add-form">
+  <label>Name <input type="text" id="name" required maxlength="80" placeholder="Voron 2.4"></label>
+  <label>Adapter
+    <select id="adapter">
+      <option value="moonraker">Klipper / Moonraker</option>
+      <option value="prusalink">Prusa MK3S+ / MK4 / XL / Mini (PrusaLink)</option>
+      <option value="octoprint">OctoPrint (Ender, CR-10, generic Marlin)</option>
+      <option value="bambu_lan">Bambu Lab X1C / P1S / A1 (LAN mode)</option>
+    </select>
+  </label>
+  <label>Host (IP or .local) <input type="text" id="host" required placeholder="192.168.1.50"></label>
+  <label>Port <input type="number" id="port" value="7125" min="1" max="65535"></label>
+  <label>API key (optional) <input type="text" id="api_key" placeholder=""></label>
+  <label id="serial-field" style="display:none;">
+    Serial number (Bambu only — found on printer screen)
+    <input type="text" id="serial_number" placeholder="ABCDEFGHIJ">
+  </label>
+  <button type="submit" class="btn btn-primary">Add printer</button>
+</form>
+<div id="msg"></div>
+
+<script>
+function escapeHtml(s) {
+  const d = document.createElement("div");
+  d.textContent = s == null ? "" : String(s);
+  return d.innerHTML;
+}
+
+async function refreshList() {
+  const resp = await fetch("/printers");
+  const list = await resp.json();
+  const container = document.getElementById("printer-list");
+  container.replaceChildren();
+  if (list.length === 0) {
+    const p = document.createElement("p");
+    p.innerHTML = "<em>No printers configured yet.</em>";
+    container.appendChild(p);
+    return;
+  }
+  for (const p of list) {
+    const card = document.createElement("div");
+    card.className = "printer-card";
+    const meta = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "printer-name";
+    name.textContent = p.name;
+    const host = document.createElement("div");
+    host.className = "printer-host";
+    host.textContent = `${p.adapter} @ ${p.host}:${p.port}`;
+    meta.appendChild(name);
+    meta.appendChild(host);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.className = "btn btn-danger";
+    removeBtn.textContent = "Remove";
+    removeBtn.addEventListener("click", () => removePrinter(p.id));
+    card.appendChild(meta);
+    card.appendChild(removeBtn);
+    container.appendChild(card);
+  }
+}
+
+async function removePrinter(id) {
+  if (!confirm("Remove this printer?")) return;
+  await fetch(`/printers/${id}`, { method: "DELETE" });
+  await refreshList();
+}
+
+document.getElementById("add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    name: document.getElementById("name").value,
+    adapter: document.getElementById("adapter").value,
+    host: document.getElementById("host").value,
+    port: parseInt(document.getElementById("port").value, 10),
+    api_key: document.getElementById("api_key").value,
+    serial_number: document.getElementById("serial_number").value,
+  };
+  const msg = document.getElementById("msg");
+  msg.className = "";
+  msg.textContent = "Adding…";
+  const resp = await fetch("/printers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (resp.ok) {
+    msg.className = "msg success";
+    msg.textContent = "Added!";
+    document.getElementById("add-form").reset();
+    document.getElementById("port").value = "7125";
+    await refreshList();
+  } else {
+    const err = await resp.json();
+    msg.className = "msg error";
+    msg.textContent = err.error || "Failed.";
+  }
+});
+
+document.getElementById("scan-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("scan-btn");
+  const out = document.getElementById("discovered-list");
+  if (btn.dataset.scanning === "1") return;  // in-flight guard (fixes IMPORTANT 5 too)
+  btn.dataset.scanning = "1";
+  btn.disabled = true;
+  btn.textContent = "Scanning…";
+  out.replaceChildren();
+  try {
+    const resp = await fetch("/discover");
+    const found = await resp.json();
+    if (found.length === 0) {
+      const p = document.createElement("p");
+      p.innerHTML = "<em>No printers found on this network. Try adding manually below.</em>";
+      out.appendChild(p);
+    } else {
+      const existing = await (await fetch("/printers")).json();
+      const existingKey = new Set(existing.map(p => `${p.host}:${p.port}`));
+
+      for (const d of found) {
+        const isAdded = existingKey.has(`${d.host}:${d.port}`);
+        const card = document.createElement("div");
+        card.className = "printer-card";
+
+        const meta = document.createElement("div");
+        const name = document.createElement("div");
+        name.className = "printer-name";
+        name.textContent = d.name;
+        const host = document.createElement("div");
+        host.className = "printer-host";
+        const props = d.properties && Object.keys(d.properties).length
+          ? " · " + Object.entries(d.properties).map(([k,v]) => `${k}=${v}`).join(", ")
+          : "";
+        host.textContent = `${d.adapter} @ ${d.host}:${d.port}${props}`;
+        meta.appendChild(name);
+        meta.appendChild(host);
+
+        const btn2 = document.createElement("button");
+        if (isAdded) {
+          btn2.className = "btn";
+          btn2.disabled = true;
+          btn2.textContent = "Already added";
+        } else {
+          btn2.className = "btn btn-primary";
+          btn2.textContent = "Add";
+          if (d.properties && d.properties.needs_access_code) {
+            // Bambu LAN mode requires the printer's 8-digit access code, which
+            // cannot be auto-obtained (Bambu security). Ask for it inline; the
+            // serial already came from discovery.
+            const codeInput = document.createElement("input");
+            codeInput.type = "text";
+            codeInput.inputMode = "numeric";
+            codeInput.maxLength = 8;
+            codeInput.placeholder = "8-digit LAN access code";
+            codeInput.className = "access-code-input";
+            codeInput.style.width = "100%";
+            codeInput.style.marginTop = "8px";
+            const hint = document.createElement("div");
+            hint.className = "printer-host";
+            hint.textContent = "On the printer: Settings → LAN mode → Access Code";
+            meta.appendChild(codeInput);
+            meta.appendChild(hint);
+            btn2.addEventListener("click", () => {
+              const code = codeInput.value.trim();
+              if (!/^\d{8}$/.test(code)) {
+                alert("Enter the 8-digit access code shown on the printer.");
+                codeInput.focus();
+                return;
+              }
+              addFromDiscovery(d, code);
+            });
+          } else {
+            btn2.addEventListener("click", () => addFromDiscovery(d));
+          }
+        }
+        card.appendChild(meta);
+        card.appendChild(btn2);
+        out.appendChild(card);
+      }
+    }
+  } catch (err) {
+    const p = document.createElement("p");
+    p.style.color = "#c00";
+    p.textContent = "Scan failed: " + err.message;
+    out.appendChild(p);
+  } finally {
+    btn.dataset.scanning = "0";
+    btn.disabled = false;
+    btn.textContent = "Scan for printers";
+  }
+});
+
+async function addFromDiscovery(d, accessCode) {
+  const resp = await fetch("/printers/from_discovery", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: d.name,
+      adapter: d.adapter,
+      host: d.host,
+      port: d.port,
+      api_key: accessCode || (d.properties && d.properties.api_key) || "",
+      serial_number: d.serial || (d.properties && d.properties.serial) || "",
+    }),
+  });
+  if (resp.ok) {
+    await refreshList();
+    // Re-render the discovered list with updated "Already added" labels
+    // by re-clicking the scan button programmatically — but with in-flight guard
+    const scanBtn = document.getElementById("scan-btn");
+    if (scanBtn.dataset.scanning !== "1") {
+      scanBtn.click();
+    }
+  } else {
+    const err = await resp.json();
+    alert(`Add failed: ${err.error || "unknown error"}`);
+  }
+}
+
+refreshList();
+
+// Update default port when adapter selection changes.
+document.getElementById("adapter").addEventListener("change", (e) => {
+  const portInput = document.getElementById("port");
+  const serialField = document.getElementById("serial-field");
+  if (e.target.value === "moonraker") {
+    portInput.value = "7125";
+    serialField.style.display = "none";
+  } else if (e.target.value === "prusalink") {
+    portInput.value = "80";
+    serialField.style.display = "none";
+  } else if (e.target.value === "octoprint") {
+    portInput.value = "5000";
+    serialField.style.display = "none";
+  } else if (e.target.value === "bambu_lan") {
+    portInput.value = "8883";
+    serialField.style.display = "block";
+  }
+});
+</script>
+</body>
+</html>

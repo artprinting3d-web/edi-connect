@@ -1,0 +1,7 @@
+# Force LF for shell scripts and service files — needed for Linux targets
+*.sh text eol=lf
+*.service text eol=lf
+*.spec text eol=lf
+*.md text eol=crlf
+*.py text eol=lf
+*.toml text eol=lf

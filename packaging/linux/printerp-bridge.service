@@ -1,0 +1,24 @@
+[Unit]
+Description=PrintERP Bridge — connects local 3D printers to PrintERP cloud
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/printerp-bridge
+Restart=always
+RestartSec=5
+# Logs go to journald — view via: journalctl -u printerp-bridge -f
+StandardOutput=journal
+StandardError=journal
+
+# Run as the user who installed (set by install.sh — placeholder replaced at install)
+User=__INSTALL_USER__
+Group=__INSTALL_USER__
+
+# The Bridge writes config to ~/.printerp-bridge — let it
+ProtectHome=false
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
